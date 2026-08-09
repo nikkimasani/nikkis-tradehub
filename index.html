@@ -3386,6 +3386,12 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 const _supabase = window.supabase?.createClient ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 const SUPABASE_ENABLED = !!_supabase;
 const LIB_REDIRECT_URI = 'https://tradehub-sooty.vercel.app/';
+// Keep confirmation and recovery links away from the retired nikkis-tradehub deployment.
+const AUTH_CANONICAL_URL = 'https://tradehub-sooty.vercel.app/';
+function getAuthRedirectUrl() {
+  const origin = window.location?.origin;
+  return origin && origin !== 'https://nikkis-tradehub.vercel.app' ? `${origin}/` : AUTH_CANONICAL_URL;
+}
 
 
 
@@ -3660,7 +3666,11 @@ async function submitAuth() {
   errEl.style.color = 'var(--warn)';
   try {
     if (authMode === 'signup') {
-      const { data, error } = await _supabase.auth.signUp({ email, password });
+      const { data, error } = await _supabase.auth.signUp({
+        email,
+        password,
+        options: { emailRedirectTo: getAuthRedirectUrl() }
+      });
       if (error) { errEl.textContent = error.message; return; }
       if (data.user) {
         if (email === 'nikkimasani@gmail.com') {
