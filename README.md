@@ -1,5 +1,7 @@
 # Nikki's TradeLab
 
+> Cloudflare version: [nikkis-tradehub-cloudflare](https://github.com/nikkimasani/nikkis-tradehub-cloudflare) · https://tradelab-cloudflare.pages.dev
+
 A personal trading practice and education dashboard with live charts, journaling, a paper-trading challenge, watchlist-driven scanning, a local portfolio simulator, classroom content, and a connected trading library.
 
 **Live site:** https://tradehub-sooty.vercel.app
@@ -85,7 +87,7 @@ This project is linked to Vercel project `tradehub`.
 - Manual deploy:
 
 ```bash
-cd C:\Users\nikki\tradehub
+cd <your local clone of nikkis-tradehub>
 vercel deploy --prod --yes
 ```
 
