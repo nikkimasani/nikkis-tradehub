@@ -1424,6 +1424,8 @@
 
           <span id="auth-user-email"></span>
 
+          <button type="button" id="sync-status" role="status" onclick="dbInit()" style="background:none;border:0;padding:0;font:inherit;font-size:11px;cursor:pointer"></button>
+
           <button id="auth-signout-btn" onclick="doSignOut()">Sign Out</button>
 
         </div>
@@ -3591,6 +3593,9 @@ function renderAuthState() {
 
     if (adminLink) adminLink.style.display = 'none';
 
+    _syncReadyFor = null;
+    setSyncStatus('');
+
   }
 
 }
@@ -3746,63 +3751,213 @@ async function doSignOut() {
 
 
 // ==================== DB HELPERS ====================
+// Everything is saved on this device first, then copied to the signed-in
+// account. Keys that have not reached the account yet stay in a pending list,
+// so a failed save is retried instead of lost.
+// The bookkeeping keys below deliberately do not start with "td_": that prefix
+// is shared with the toolbox, and this state belongs to one device.
+
+const SYNC_KEYS = ['watchlist', 'trades', 'finnhub_key', 'anthropic_key', 'paper', 'yt_key', 'cls_notes', 'cls_checks',
+  'quiz_catstats', 'quiz_history', 'strategy_scanner', 'strategy_scan_results', 'portfolio_sim'];
+// Lists that are combined, not replaced, the first time a device meets an account.
+const SYNC_MERGE_KEYS = ['watchlist', 'trades', 'cls_notes', 'quiz_history'];
+const SYNC_OWNER_KEY = 'tradelab_sync_owner';
+const SYNC_PENDING_KEY = 'tradelab_sync_pending';
+const SYNC_KNOWN_KEY = 'tradelab_sync_known';
+const SYNC_BACKUP_KEY = 'tradelab_sync_backup';
+
+let _syncReadyFor = null;       // user id whose data has been loaded
+let _syncInitFor = null;        // user id being loaded right now
+let _syncFlushing = false;
+const _syncTouched = new Set(); // keys changed since this account's load began
+
+function syncReadList(name) {
+  try { const v = JSON.parse(localStorage.getItem(name) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+function syncWriteList(name, set) { localStorage.setItem(name, JSON.stringify([...set])); }
+function syncMark(name, key, on) {
+  const set = new Set(syncReadList(name));
+  if (on) set.add(key); else set.delete(key);
+  syncWriteList(name, set);
+}
+// undefined means "nothing saved on this device"
+function syncLocalValue(key) {
+  const raw = localStorage.getItem('td_' + key);
+  if (raw === null) return undefined;
+  try { return JSON.parse(raw); } catch { return raw; }
+}
+// The database does not keep the order of object fields, so compare without it.
+function syncCanonical(v) {
+  if (Array.isArray(v)) return '[' + v.map(syncCanonical).join(',') + ']';
+  if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + syncCanonical(v[k])).join(',') + '}';
+  return JSON.stringify(v) ?? 'null';
+}
+function syncMergeLists(key, local, remote) {
+  const idOf = item => key === 'watchlist' && item?.sym ? String(item.sym) : syncCanonical(item);
+  const seen = new Set();
+  const merged = [...local, ...remote].filter(item => { const id = idOf(item); if (seen.has(id)) return false; seen.add(id); return true; });
+  return key === 'quiz_history' ? merged.slice(0, 10) : merged;
+}
+
+function setSyncStatus(state) {
+  const el = document.getElementById('sync-status');
+  if (!el) return;
+  const text = { ok: '✓ Synced', busy: 'Syncing…', error: '⚠ Not synced' }[state] || '';
+  el.textContent = text;
+  el.style.color = state === 'error' ? 'var(--warn)' : 'var(--muted)';
+  el.title = state === 'error' ? 'Your changes are saved on this device. Click to try copying them to your account again.' : '';
+}
 
 async function dbSet(key, value) {
-
   localStorage.setItem('td_' + key, JSON.stringify(value));
-
-  if (!currentUser || !SUPABASE_ENABLED) return;
-
-  await _supabase.from('user_data').upsert({ user_id: currentUser.id, key, value }, { onConflict: 'user_id,key' });
-
+  await syncKeyChanged(key);
 }
-
-
-
-async function dbGet(key) {
-
-  const local = localStorage.getItem('td_' + key);
-
-  if (!currentUser || !SUPABASE_ENABLED) return local ? JSON.parse(local) : null;
-
-  const { data } = await _supabase.from('user_data').select('value').eq('user_id', currentUser.id).eq('key', key).maybeSingle();
-
-  return data?.value ?? (local ? JSON.parse(local) : null);
-
-}
-
-
 
 async function dbRemove(key) {
-
   localStorage.removeItem('td_' + key);
-
-  if (!currentUser || !SUPABASE_ENABLED) return;
-
-  await _supabase.from('user_data').delete().eq('user_id', currentUser.id).eq('key', key);
-
+  await syncKeyChanged(key);
 }
 
+async function syncKeyChanged(key) {
+  syncMark(SYNC_PENDING_KEY, key, true);
+  _syncTouched.add(key);
+  await syncFlush();
+}
 
+// Sends every pending key, one at a time, using its newest value.
+async function syncFlush() {
+  if (!currentUser || !SUPABASE_ENABLED || _syncFlushing || _syncReadyFor !== currentUser.id) return;
+  const userId = currentUser.id;
+  _syncFlushing = true;
+  try {
+    let pending;
+    while ((pending = syncReadList(SYNC_PENDING_KEY)).length) {
+      setSyncStatus('busy');
+      const key = pending[0];
+      const value = syncLocalValue(key);
+      const before = localStorage.getItem('td_' + key);
+      const { error } = value === undefined || value === null
+        ? await _supabase.from('user_data').delete().eq('user_id', userId).eq('key', key)
+        : await _supabase.from('user_data').upsert({ user_id: userId, key, value, updated_at: new Date().toISOString() }, { onConflict: 'user_id,key' });
+      if (error) throw error;
+      if (currentUser?.id !== userId) return;
+      syncMark(SYNC_KNOWN_KEY, key, value !== undefined && value !== null);
+      // Changed again while it was being sent: leave it pending for another pass.
+      if (localStorage.getItem('td_' + key) === before) syncMark(SYNC_PENDING_KEY, key, false);
+    }
+    setSyncStatus('ok');
+  } catch (error) {
+    console.warn('TradeLab sync failed:', error?.message || error);
+    if (currentUser?.id === userId) setSyncStatus('error');
+  } finally {
+    _syncFlushing = false;
+  }
+}
 
+// Loads the account's data once per sign-in, then sends anything still pending.
 async function dbInit() {
-
   if (!currentUser || !SUPABASE_ENABLED) return;
-
-  const { data } = await _supabase.from('user_data').select('key,value').eq('user_id', currentUser.id);
-
-  if (data) data.forEach(row => {
-
-    localStorage.setItem('td_' + row.key, JSON.stringify(row.value));
-
-  });
-
-  // Re-populate API key fields now that Supabase data is in localStorage
-  populateFinnhubKey();
-  const yk = getStoredKey('td_yt_key');
-  if (yk) document.getElementById('yt-api-key-inp').value = yk;
-
+  const userId = currentUser.id;
+  if (_syncReadyFor === userId) return syncFlush();
+  if (_syncInitFor === userId) return;
+  _syncInitFor = userId;
+  _syncTouched.clear();
+  setSyncStatus('busy');
+  try {
+    const { data, error } = await _supabase.from('user_data').select('key,value').eq('user_id', userId);
+    if (error) throw error;
+    if (currentUser?.id !== userId) return;
+    const changed = syncReconcile(userId, new Map((data || []).map(row => [row.key, row.value])));
+    _syncReadyFor = userId;
+    if (changed) refreshAfterSync();
+    await syncFlush();
+  } catch (error) {
+    // Never overwrite this device's data when the account could not be read.
+    console.warn('TradeLab sync failed:', error?.message || error);
+    if (currentUser?.id === userId) setSyncStatus('error');
+  } finally {
+    if (_syncInitFor === userId) _syncInitFor = null;
+  }
 }
+
+// Decides, key by key, whether this device or the account has the right value.
+function syncReconcile(userId, remote) {
+  const owner = localStorage.getItem(SYNC_OWNER_KEY);
+  const sameOwner = owner === userId;
+  const otherOwner = !!owner && !sameOwner;
+  const waiting = sameOwner ? new Set(syncReadList(SYNC_PENDING_KEY)) : new Set();
+  const known = new Set(sameOwner ? syncReadList(SYNC_KNOWN_KEY) : []);
+  const pending = new Set();
+  const backup = {};
+  let changed = false;
+
+  for (const key of SYNC_KEYS) {
+    const local = syncLocalValue(key);
+    const hasRemote = remote.has(key) && remote.get(key) !== null;
+    const theirs = remote.get(key);
+
+    if (waiting.has(key) || (!otherOwner && _syncTouched.has(key))) { pending.add(key); continue; }
+    if (local === undefined && !hasRemote) continue;
+    if (local !== undefined && hasRemote && syncCanonical(local) === syncCanonical(theirs)) continue;
+
+    if (!hasRemote) {
+      // Not in the account. Send it, unless it belongs to someone else or was
+      // removed from the account on another device.
+      if (otherOwner || known.has(key)) { backup[key] = local; localStorage.removeItem('td_' + key); changed = true; }
+      else pending.add(key);
+      continue;
+    }
+    if (!owner && SYNC_MERGE_KEYS.includes(key) && Array.isArray(local) && Array.isArray(theirs)) {
+      localStorage.setItem('td_' + key, JSON.stringify(syncMergeLists(key, local, theirs)));
+      pending.add(key);
+      changed = true;
+      continue;
+    }
+    if (local !== undefined && !sameOwner) backup[key] = local;
+    localStorage.setItem('td_' + key, JSON.stringify(theirs));
+    changed = true;
+  }
+
+  for (const key of Object.keys(backup)) if (key.endsWith('_key')) delete backup[key]; // no spare copies of API keys
+  if (Object.keys(backup).length) {
+    try {
+      const all = JSON.parse(localStorage.getItem(SYNC_BACKUP_KEY) || '{}');
+      const slot = owner || 'before-first-sign-in';
+      all[slot] = { ...(all[slot] || {}), ...backup };
+      localStorage.setItem(SYNC_BACKUP_KEY, JSON.stringify(all));
+    } catch {}
+  }
+  localStorage.setItem(SYNC_OWNER_KEY, userId);
+  syncWriteList(SYNC_PENDING_KEY, pending);
+  syncWriteList(SYNC_KNOWN_KEY, new Set(SYNC_KEYS.filter(k => remote.has(k) && remote.get(k) !== null)));
+  return changed;
+}
+
+// The page read its data at startup, so reload it from storage and redraw.
+function refreshAfterSync() {
+  const read = (key, fallback) => syncLocalValue(key) ?? fallback;
+  watchlist = read('watchlist', []);
+  trades = read('trades', []);
+  paperData = read('paper', null);
+  clsNotes = read('cls_notes', []);
+  _quizHistory = read('quiz_history', []);
+  strategyScanner = read('strategy_scanner', {});
+  strategyScanResults = read('strategy_scan_results', []);
+  portfolioSim = read('portfolio_sim', { startingCash: 10000, cash: 10000, realizedPnl: 0, positions: {}, orders: [] });
+  normalizePortfolioSim();
+  const ytInput = document.getElementById('yt-api-key-inp');
+  if (ytInput) ytInput.value = getStoredKey('td_yt_key');
+  const aiInput = document.getElementById('anthropic-key');
+  if (aiInput) aiInput.value = getStoredKey('td_anthropic_key');
+  const finnhubInput = document.getElementById('finnhub-key');
+  if (finnhubInput) finnhubInput.value = '';
+  for (const draw of [populateFinnhubKey, renderWatchlistWithNotes, renderScannerSymbolOptions, renderTradeLog, renderJournalStats,
+    renderPaperCalendar, renderClsNotes, loadChecks, renderQuizHistory, renderPortfolioSim, renderStrategyAlerts, renderToday]) {
+    try { draw(); } catch (error) { console.warn('TradeLab redraw failed:', error); }
+  }
+}
+
+window.addEventListener('online', () => { dbInit(); });
 
 
 
@@ -4313,8 +4468,7 @@ function loadSymbol(sym) {
 
 document.getElementById('ticker-input').addEventListener('keydown', e=>{ if(e.key==='Enter') addTicker(); });
 
-renderWatchlistWithNotes();
-renderScannerSymbolOptions();
+// First drawn at the end of this script: it needs state declared further down.
 document.getElementById('scanner-symbol')?.addEventListener('change', e => loadScannerRule(e.target.value));
 
 
@@ -5384,7 +5538,7 @@ function saveAnthropicKey() {
 
 (function initAnthropicKey() {
 
-  const saved = localStorage.getItem('td_anthropic_key');
+  const saved = getStoredKey('td_anthropic_key');
 
   if (saved) {
 
@@ -5404,7 +5558,7 @@ function saveAnthropicKey() {
 
 async function callClaude(payload) {
 
-  const key = localStorage.getItem('td_anthropic_key') || localStorage.getItem('td_claude_key');
+  const key = getStoredKey('td_anthropic_key') || getStoredKey('td_claude_key');
 
   if (key) {
 
@@ -5420,7 +5574,7 @@ async function callClaude(payload) {
 
         'anthropic-version': '2023-06-01',
 
-        'anthropic-dangerous-allow-browser': 'true',
+        'anthropic-dangerous-direct-browser-access': 'true',
 
       },
 
@@ -5468,7 +5622,7 @@ async function generateAIBrief() {
 
   const content = document.getElementById('ai-brief-content');
 
-  const key = localStorage.getItem('td_anthropic_key');
+  const key = getStoredKey('td_anthropic_key');
 
 
 
@@ -7773,7 +7927,7 @@ async function generateAIQuiz() {
 
   const topic = document.getElementById('quiz-ai-topic').value.trim();
 
-  const key   = localStorage.getItem('td_anthropic_key') || localStorage.getItem('td_claude_key') || '';
+  const key   = getStoredKey('td_anthropic_key') || getStoredKey('td_claude_key') || '';
 
   const status = document.getElementById('quiz-ai-status');
 
@@ -8527,7 +8681,7 @@ function loadChartNote(sym) {
 async function loadEarnings() {
   const el = document.getElementById('earnings-list');
   if (!watchlist.length) { el.innerHTML='<span style="font-size:12px;color:var(--muted)">Add tickers to watchlist first.</span>'; return; }
-  const key = localStorage.getItem('td_finnhub_key') || localStorage.getItem('td_api_key') || '';
+  const key = getStoredKey('td_finnhub_key') || getStoredKey('td_api_key') || '';
   if (!key) { el.innerHTML='<span style="font-size:12px;color:var(--warn)">Save your Finnhub API key in the News tab first.</span>'; return; }
   el.innerHTML='<span style="font-size:12px;color:var(--muted)">Loading...</span>';
   const from = new Date().toISOString().split('T')[0];
@@ -9042,7 +9196,12 @@ function restoreData(input) {
     try {
       const data = JSON.parse(e.target.result);
       if (!confirm(`Restore ${Object.keys(data).length} data keys? This will overwrite existing data.`)) return;
-      Object.entries(data).forEach(([k, v]) => localStorage.setItem(k, v));
+      Object.entries(data).forEach(([k, v]) => {
+        localStorage.setItem(k, v);
+        // Otherwise the account's older copy would replace the restored one.
+        const syncKey = k.replace(/^td_/, '');
+        if (k.startsWith('td_') && SYNC_KEYS.includes(syncKey)) syncMark(SYNC_PENDING_KEY, syncKey, true);
+      });
       alert('Restore complete. Reloading...');
       location.reload();
     } catch { alert('Invalid backup file.'); }
@@ -9718,6 +9877,8 @@ async function libLocalOpenDoc(idx) {
 })();
 
 // Initial dashboard render — must run after all state above is declared.
+renderWatchlistWithNotes();
+renderScannerSymbolOptions();
 renderToday();
 
 </script>
