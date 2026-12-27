@@ -7,7 +7,8 @@ const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBh
 
 const ANTHROPIC_URL = 'https://api.anthropic.com/v1/messages';
 const MAX_TOKENS_CAP = 4096;
-const DEFAULT_MAX_TOKENS = 1024;
+const DEFAULT_MAX_TOKENS = 1500;
+const MODEL = 'claude-haiku-5-5';
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
@@ -42,11 +43,14 @@ export default async function handler(req, res) {
   }
 
   const payload = {
-    model,
+    // A page opened before the model change still asks for the old one.
+    model: model === 'claude-haiku-4-5-20251001' ? MODEL : model,
     max_tokens: Math.min(Number(max_tokens) || DEFAULT_MAX_TOKENS, MAX_TOKENS_CAP),
     messages,
   };
   if (system) payload.system = system;
+  // Haiku 5.5 thinks by default, and thinking uses up the answer's token limit.
+  if (payload.model === MODEL) payload.thinking = { type: 'disabled' };
 
   try {
     const upstream = await fetch(ANTHROPIC_URL, {

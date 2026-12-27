@@ -5727,9 +5727,11 @@ Respond in exactly this JSON format (no markdown, just raw JSON):
 
     const res = await callClaude({
 
-      model: 'claude-haiku-4-5-20251001',
+      model: 'claude-haiku-5-5',
 
-      max_tokens: 400,
+      max_tokens: 600,
+
+      thinking: { type: 'disabled' },
 
       messages: [{ role: 'user', content: prompt }]
 
@@ -5759,7 +5761,7 @@ Respond in exactly this JSON format (no markdown, just raw JSON):
 
     const data = await res.json();
 
-    const text = data.content?.[0]?.text || '';
+    const text = (data.content || []).find((part) => part.type === 'text')?.text || '';
 
 
 
@@ -8046,9 +8048,11 @@ Rules:
 
     const res = await callClaude({
 
-      model: 'claude-haiku-4-5-20251001',
+      model: 'claude-haiku-5-5',
 
-      max_tokens: 2000,
+      max_tokens: 2800,
+
+      thinking: { type: 'disabled' },
 
       messages: [{ role: 'user', content: prompt }],
 
@@ -8062,7 +8066,7 @@ Rules:
 
     const data = await res.json();
 
-    const text = data.content[0].text.trim();
+    const text = ((data.content || []).find((part) => part.type === 'text')?.text || '').trim();
 
 
 
