@@ -98,3 +98,7 @@ vercel deploy --prod --yes
   `README.md`, `PRD.md`, and `CLAUDE.md`
 - If you change installability or caching behavior, also review:
   `manifest.webmanifest`, `sw.js`, and icon assets
+
+## Replay a day
+
+Under Trade. Steps through a past day in 5-minute candles with $10,000 of pretend money. `api/candles.js` reads Yahoo's public chart feed (free, unofficial, about 60 days back). A made-up day works without it.

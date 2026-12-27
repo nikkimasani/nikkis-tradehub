@@ -51,6 +51,7 @@ Current primary tabs:
 | `calc` | Position calculator |
 | `journal` | P&L journal |
 | `paper` | Paper-trading challenge |
+| `replay` | Replay a past day candle by candle (`api/candles.js`, or a made-up day) |
 | `news` | Live news |
 | `classroom` | Video classroom |
 | `learn` | Study/reference/quiz/flashcards |
@@ -83,6 +84,7 @@ Common persisted keys:
 - `td_watchlist`
 - `td_trades`
 - `td_paper`
+- `td_replays` (results and notes from Replay a day, this device only)
 - `td_strategy_scanner`
 - `td_strategy_scan_results`
 - `td_portfolio_sim`

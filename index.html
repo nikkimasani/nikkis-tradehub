@@ -1363,6 +1363,36 @@
     #gate { inset:128px 0 0 0; }
     .gate-title { font-size:22px; }
   }
+
+  /* phone menu: every section visible, nothing cut off */
+  @media (max-width:760px) {
+    nav { display:grid !important; grid-template-columns:repeat(3,1fr); gap:6px !important; overflow:visible; }
+    nav .tab { min-height:44px !important; justify-content:center; font-size:15px; padding:0 6px !important; }
+    .nav-dropdown .tab { min-height:46px; font-size:16px; }
+    .sidebar-toggle { position:fixed !important; top:auto !important; bottom:calc(14px + env(safe-area-inset-bottom)) !important; left:12px !important; font-size:14px !important; min-height:44px; background:var(--surface2) !important; opacity:1 !important; }
+    .panel { padding-bottom:24px !important; }
+    .sidebar { max-height:none !important; height:100%; }
+    #gate { inset:195px 0 0 0 !important; }
+    #rp-chart { height:33vh !important; }
+  }
+  .sample-note { display:flex; flex-wrap:wrap; align-items:center; gap:10px; border:1px solid var(--gold); border-radius:12px; padding:12px 14px; margin-bottom:14px; font-size:15px; line-height:1.45; }
+  .sample-note span { flex:1 1 220px; }
+  .rp-btn { font:600 15px var(--font); min-height:46px; padding:0 16px; border-radius:10px; border:1px solid var(--border); background:var(--surface2); color:var(--text); cursor:pointer; }
+  .rp-btn.go { background:var(--accent); color:#07111f; border-color:transparent; }
+  .rp-btn.buy { background:#1c7a43; border-color:transparent; color:#fff; } .rp-btn.sell { background:#b3322b; border-color:transparent; color:#fff; }
+  .rp-btn:disabled { opacity:.45; cursor:default; }
+  .gate-btn + .rp-btn { margin-top:12px; }
+  #panel-replay { overflow-y:auto; padding:16px 20px 40px; } #panel-replay.active { display:block; }
+  @media (max-width:820px) { #panel-replay { padding:14px 14px 80px; } }
+  #panel-replay h2 { font-size:22px; margin-bottom:6px; } #panel-replay p { font-size:15px; line-height:1.5; }
+  .rp-row { display:flex; flex-wrap:wrap; gap:8px; margin:12px 0; align-items:end; } .rp-row label { display:grid; gap:4px; font-size:14px; color:var(--muted); flex:1 1 130px; }
+  .rp-row input, .rp-row select { background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:0 12px; color-scheme:dark; font-size:16px; min-height:46px; width:100%; }
+  .rp-row .rp-btn { flex:1 1 auto; }
+  #rp-chart { display:block; width:100%; height:min(46vh,380px); background:var(--surface); border:1px solid var(--border); border-radius:12px; }
+  .rp-now { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:10px 0; } .rp-now div { background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:8px 10px; } .rp-now small { display:block; font-size:13px; color:var(--muted); } .rp-now b { font-size:17px; font-variant-numeric:tabular-nums; }
+  .rp-up { color:var(--accent2); } .rp-down { color:var(--warn); }
+  .rp-list { list-style:none; margin:8px 0; } .rp-list li { padding:9px 0; border-top:1px solid var(--border); font-size:15px; display:flex; justify-content:space-between; gap:12px; }
+  #rp-note { width:100%; min-height:90px; font:16px/1.45 var(--font); background:var(--surface); color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px; }
 </style>
 
 <!-- YouTube IFrame Player API — loaded async, needed for error detection -->
@@ -1462,6 +1492,7 @@
   <div class="tab" data-tab="calc">🧮 Position Calc</div>
   <div class="tab" data-tab="journal">📓 P&L Journal</div>
   <div class="tab" data-tab="paper">🎯 Paper Trade</div>
+  <div class="tab" data-tab="replay">⏯️ Replay a day</div>
   <div class="tab" data-tab="patterns">🔬 Pattern Lab</div>
 </div>
 <div class="nav-dropdown" id="nav-dd-learn">
@@ -1792,6 +1823,8 @@
     <!-- ============ P&L JOURNAL ============ -->
 
     <div class="panel" id="panel-journal">
+
+      <div class="sample-note" id="sample-note" hidden></div>
 
 
 
@@ -3938,12 +3971,14 @@ function refreshAfterSync() {
   const read = (key, fallback) => syncLocalValue(key) ?? fallback;
   watchlist = read('watchlist', []);
   trades = read('trades', []);
+  window.samplingJournal = false;
   paperData = read('paper', null);
   clsNotes = read('cls_notes', []);
   _quizHistory = read('quiz_history', []);
   strategyScanner = read('strategy_scanner', {});
   strategyScanResults = read('strategy_scan_results', []);
   portfolioSim = read('portfolio_sim', { startingCash: 10000, cash: 10000, realizedPnl: 0, positions: {}, orders: [] });
+  window.drawSampleNote?.();
   normalizePortfolioSim();
   const ytInput = document.getElementById('yt-api-key-inp');
   if (ytInput) ytInput.value = getStoredKey('td_yt_key');
@@ -3964,7 +3999,7 @@ window.addEventListener('online', () => { dbInit(); });
 // ==================== TABS ====================
 
 // Which dropdown group each consolidated tab lives under
-const NAV_GROUPS = { charts:'trade', calc:'trade', journal:'trade', paper:'trade', patterns:'trade', classroom:'learn', learn:'learn', library:'learn' };
+const NAV_GROUPS = { charts:'trade', calc:'trade', journal:'trade', paper:'trade', patterns:'trade', replay:'trade', classroom:'learn', learn:'learn', library:'learn' };
 
 function closeNavDropdowns() {
   document.querySelectorAll('.nav-dropdown').forEach(d => d.classList.remove('open'));
@@ -4591,7 +4626,7 @@ calcPosition();
 
 let trades = JSON.parse(localStorage.getItem('td_trades') || '[]');
 
-function saveTrades() { dbSet('trades', trades); }
+function saveTrades() { if (!window.samplingJournal) dbSet('trades', trades); }
 
 
 
@@ -4639,6 +4674,8 @@ function logTrade() {
 
 
 
+  if (window.samplingJournal) showSampleJournal(false); // a real trade replaces the sample
+
   trades.unshift({ date: date || new Date().toLocaleDateString(), symbol, dir, entry, exit, shares, pnl: rawPnl, pnlPct, setup, notes });
 
   saveTrades();
@@ -4648,6 +4685,8 @@ function logTrade() {
   renderJournalStats();
 
 
+
+  drawSampleNote();
 
   // Clear form and repopulate date
 
@@ -4664,6 +4703,8 @@ function logTrade() {
 
 
 function deleteTrade(i) {
+
+  if (window.samplingJournal) return;
 
   if (!confirm('Delete this trade?')) return;
 
@@ -8142,6 +8183,7 @@ function renderEquityCurve() {
   const isPos = cum >= 0;
   const color = isPos ? '#4ade80' : '#fb5b52';
   const ctx = document.getElementById('equity-canvas').getContext('2d');
+  if (typeof Chart === 'undefined') { wrap.style.display = 'none'; return; } // chart library didn't load
   if (_equityChart) _equityChart.destroy();
   _equityChart = new Chart(ctx, {
     type: 'line',
@@ -10156,7 +10198,8 @@ window.addEventListener('load', () => {
     <div class="gate-icon">⚡</div>
     <div class="gate-title">Nikki's TradeLab</div>
     <p class="gate-sub">Sign in to access your trading dashboard.</p>
-    <button class="gate-btn" onclick="openAuthModal()">Sign In</button>
+    <button class="gate-btn" onclick="openAuthModal()">Sign in</button>
+    <button class="rp-btn" onclick="lookAround()">Look around with a sample journal</button>
   </div>
 </div>
 
@@ -10457,6 +10500,28 @@ window.addEventListener('load', () => {
 </div>
 
 <!-- ============ PATTERN LAB ============ -->
+<!-- ============ REPLAY A DAY ============ -->
+<div class="panel" id="panel-replay">
+  <h2>Replay a day</h2>
+  <div id="rp-setup">
+    <p>Watch a past day one 5-minute candle at a time, and decide as you go. It uses $10,000 of pretend money.</p>
+    <div class="rp-row"><label>Symbol<input id="rp-sym" value="AAPL" maxlength="10" autocapitalize="characters" autocomplete="off"></label><label>Day<input id="rp-day" type="date"></label></div>
+    <div class="rp-row"><button class="rp-btn go" onclick="rpLoad()">Replay this day</button><button class="rp-btn" onclick="rpLoad('surprise')">Surprise me</button><button class="rp-btn" onclick="rpLoad('made')">Use a made-up day</button></div>
+    <p style="color:var(--muted)">Surprise me hides the name and the date until the end, so you can’t trade on what you remember.</p>
+    <p id="rp-msg" role="status"></p>
+    <div id="rp-past"></div>
+  </div>
+  <div id="rp-play" hidden>
+    <p id="rp-title" style="font-weight:700"></p>
+    <canvas id="rp-chart" role="img" aria-label="Candles so far"></canvas>
+    <div class="rp-now"><div><small>Price</small><b id="rp-price"></b></div><div><small>You hold</small><b id="rp-pos"></b></div><div><small>Day so far</small><b id="rp-pnl"></b></div></div>
+    <div class="rp-row"><button class="rp-btn go" id="rp-next" onclick="rpNext()">Next candle</button><button class="rp-btn" id="rp-auto" onclick="rpAuto()">Play</button></div>
+    <div class="rp-row"><button class="rp-btn buy" id="rp-buy" onclick="rpTrade(1)">Buy</button><button class="rp-btn sell" id="rp-sell" onclick="rpTrade(-1)">Sell short</button><button class="rp-btn" id="rp-flat" onclick="rpTrade(0)">Close it</button></div>
+    <div id="rp-end" hidden></div>
+    <div class="rp-row"><button class="rp-btn" id="rp-stop" onclick="rpFinish()">End the day</button><button class="rp-btn" onclick="rpReset()">Pick another day</button></div>
+  </div>
+</div>
+
 <div class="panel" id="panel-patterns">
 
   <div class="pl-subtabs">
@@ -11159,6 +11224,128 @@ Results are measured in R (risk units), so they're account-size independent.">?<
     }, 150);
   });
 })();
+</script>
+<script>
+// These panels sit after the main area in the file; move them inside it so they get the whole screen, not half.
+for (const id of ['bot', 'guide', 'patterns', 'replay']) { const p = document.getElementById('panel-' + id); if (p) document.getElementById('panel-today').parentElement.append(p); }
+
+// ==================== SAMPLE JOURNAL ====================
+// Shown from memory only. It is never saved or synced, and it goes away as soon as a real trade is logged.
+window.samplingJournal = window.samplingJournal || false;
+function sampleTrades() {
+  const rows = [['AAPL','Long',188.2,191.05,40,'Breakout','Waited for the retest. Sold into strength.'],['TSLA','Short',246.1,249.8,15,'Reversal','Entered early, before the level broke. Stopped out.'],['SPY','Long',501.4,503.9,30,'VWAP bounce','Followed the plan.'],['NVDA','Long',128.6,126.9,50,'Breakout','Chased it. The volume was already fading.'],['MSFT','Long',420.3,425.6,20,'EMA pullback','Best trade of the week. Let it run.'],['AMD','Short',142.8,139.7,40,'Reversal','Clean lower high.'],['SPY','Short',505.2,506.1,30,'VWAP bounce','Fought the trend.'],['META','Long',492.5,498.4,12,'EMA pullback','Took half off at the first target.']];
+  return rows.map(([symbol, dir, entry, exit, shares, setup, notes], i) => {
+    const d = new Date(); d.setDate(d.getDate() - i * 2 - 1);
+    const pnl = (dir === 'Long' ? exit - entry : entry - exit) * shares;
+    return { date: d.toLocaleDateString('en-US', { month: '2-digit', day: '2-digit', year: 'numeric' }), symbol, dir, entry, exit, shares, setup, notes, pnl, pnlPct: pnl / (entry * shares) * 100 };
+  });
+}
+function drawSampleNote() {
+  const box = document.getElementById('sample-note'); if (!box) return;
+  box.hidden = !samplingJournal && trades.length > 0;
+  box.innerHTML = samplingJournal ? '<span><b>This is a sample.</b> These trades are made up, so you can see how the journal looks once it fills in.</span><button class="rp-btn" onclick="showSampleJournal(false)">Back to mine</button>' : '<span>Nothing logged yet. See what a filled-in journal looks like.</span><button class="rp-btn" onclick="showSampleJournal(true)">Show a sample</button>';
+}
+function showSampleJournal(on) {
+  window.samplingJournal = on;
+  trades = on ? sampleTrades() : JSON.parse(localStorage.getItem('td_trades') || '[]');
+  if (!on && !trades.length) for (const [id, v] of [['stat-total-pnl', '$0.00'], ['stat-winrate', '0%'], ['stat-trades', '0'], ['stat-pf', '—']]) { const e = document.getElementById(id); e.textContent = v; if (id === 'stat-total-pnl') e.style.color = 'var(--text)'; }
+  drawSampleNote(); renderTradeLog(); renderJournalStats();
+}
+function lookAround() { const g = document.getElementById('gate'); if (g) g.style.display = 'none'; switchTab('journal'); if (!trades.length) showSampleJournal(true); }
+drawSampleNote();
+
+// ==================== REPLAY A DAY ====================
+let RP = null, rpTimer = null;
+const rpEl = (id) => document.getElementById('rp-' + id), rpUsd = (v) => (v < 0 ? '-$' : '$') + Math.abs(v).toFixed(2), rpSigned = (v) => (v > 0 ? '+' : '') + rpUsd(v);
+const rpPast = () => { try { return JSON.parse(localStorage.getItem('td_replays') || '[]'); } catch { return []; } };
+const rpEsc = (s) => String(s).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+const rpIso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+function rpWeekday(back) { const d = new Date(); d.setDate(d.getDate() - back); while (d.getDay() % 6 === 0) d.setDate(d.getDate() - 1); return rpIso(d); }
+function rpMadeUp() { // a believable but invented day: trend, then a lunch lull, then a push
+  let p = 60 + Math.random() * 240, drift = (Math.random() - .5) * .0012, c = [], t = Date.parse(rpWeekday(1) + 'T14:30:00Z') / 1000;
+  for (let i = 0; i < 78; i++) {
+    if (Math.random() < .07) drift = (Math.random() - .5) * .0016;
+    const busy = i < 12 || i > 64 ? 1.7 : i > 26 && i < 48 ? .6 : 1, o = p, step = () => (Math.random() + Math.random() + Math.random() - 1.5) * .0024 * busy;
+    p = o * (1 + drift + step()); const hi = Math.max(o, p) * (1 + Math.abs(step()) * .6), lo = Math.min(o, p) * (1 - Math.abs(step()) * .6);
+    c.push([t + i * 300, o, hi, lo, p, Math.round(4e5 * busy * (.6 + Math.random()))]);
+  }
+  return c;
+}
+async function rpLoad(kind) {
+  const msg = rpEl('msg'), hidden = kind === 'surprise';
+  let sym = rpEl('sym').value.trim().toUpperCase(), day = rpEl('day').value;
+  if (kind === 'made') return rpStart({ s: 'Made-up stock', d: '', c: rpMadeUp(), made: true });
+  msg.textContent = 'Getting the day';
+  for (let tries = 0; tries < (hidden ? 4 : 1); tries++) {
+    if (hidden) { sym = ['AAPL', 'MSFT', 'NVDA', 'AMD', 'TSLA', 'AMZN', 'META', 'GOOGL', 'SPY', 'QQQ', 'NFLX', 'DIS', 'JPM', 'BA', 'COST'][Math.floor(Math.random() * 15)]; day = rpWeekday(3 + Math.floor(Math.random() * 48)); }
+    try {
+      const r = await fetch(`/api/candles?s=${encodeURIComponent(sym)}&d=${encodeURIComponent(day)}`), x = await r.json();
+      if (r.ok && x.c?.length) { msg.textContent = ''; return rpStart({ ...x, hidden }); }
+      if (!hidden) msg.textContent = r.status === 404 || r.status === 400 ? x.error : 'Couldn’t get that day right now. Try another one, or use a made-up day.';
+    } catch { if (!hidden) msg.textContent = 'Couldn’t get that day right now. Check your connection, or use a made-up day.'; }
+  }
+  if (hidden) msg.textContent = 'Couldn’t get a day right now. Try again, or use a made-up day.';
+}
+function rpStart(x) {
+  RP = { ...x, i: Math.min(6, x.c.length - 1), side: 0, qty: 0, entry: 0, banked: 0, log: [], over: false };
+  rpEl('setup').hidden = true; rpEl('play').hidden = false; rpEl('end').hidden = true; rpEl('stop').hidden = false;
+  rpDraw();
+}
+const rpOpen = () => RP.side * RP.qty * (RP.c[RP.i][4] - RP.entry);
+function rpDay(d) { return new Date(d + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }); }
+function rpClock(t) { return new Date(t * 1000).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/New_York' }); }
+function rpTrade(side) {
+  if (!RP || RP.over) return;
+  const [t, , , , price] = RP.c[RP.i];
+  if (RP.side) { const pnl = rpOpen(); RP.banked += pnl; RP.log.push({ side: RP.side, qty: RP.qty, entry: RP.entry, exit: price, pnl, from: RP.at, to: t }); RP.side = 0; }
+  if (side) Object.assign(RP, { side, qty: Math.max(1, Math.floor((10000 + RP.banked) / price)), entry: price, at: t });
+  rpDraw();
+}
+function rpNext() { if (!RP || RP.over) return; RP.i++; if (RP.i >= RP.c.length - 1) { RP.i = RP.c.length - 1; return rpFinish(); } rpDraw(); }
+function rpAuto(stop) { if (rpTimer || stop === true) { clearInterval(rpTimer); rpTimer = null; } else rpTimer = setInterval(rpNext, 900); rpEl('auto').textContent = rpTimer ? 'Pause' : 'Play'; }
+function rpFinish() {
+  if (!RP || RP.over) return;
+  rpAuto(true); if (RP.side) rpTrade(0);
+  RP.over = true; RP.hidden = false;
+  const first = RP.c[Math.min(6, RP.c.length - 1)][4], last = RP.c[RP.i][4], hold = Math.floor(10000 / first) * (last - first), wins = RP.log.filter((l) => l.pnl > 0).length;
+  RP.id = Date.now();
+  const all = [{ id: RP.id, s: RP.s, d: RP.d, pnl: +RP.banked.toFixed(2), n: RP.log.length, note: '' }, ...rpPast()].slice(0, 40);
+  try { localStorage.setItem('td_replays', JSON.stringify(all)); } catch {}
+  rpEl('end').hidden = false; rpEl('stop').hidden = true;
+  rpEl('end').innerHTML = `<h2>${RP.log.length ? `You finished ${rpSigned(RP.banked)}` : 'You sat this one out'}</h2><p>${RP.log.length ? `${wins} of ${RP.log.length} trade${RP.log.length === 1 ? '' : 's'} made money. ` : ''}Buying at the start and holding would have made ${rpSigned(hold)}.</p><ul class="rp-list">${RP.log.map((l) => `<li><span>${l.side > 0 ? 'Bought' : 'Shorted'} ${l.qty} at ${rpUsd(l.entry)}, out at ${rpUsd(l.exit)}<br><small style="color:var(--muted);font-size:13px">${rpClock(l.from)} to ${rpClock(l.to)}</small></span><b class="${l.pnl >= 0 ? 'rp-up' : 'rp-down'}">${rpSigned(l.pnl)}</b></li>`).join('')}</ul><label for="rp-note" style="display:block;margin:10px 0 6px;font-size:15px">What would you do differently?</label><textarea id="rp-note" maxlength="600"></textarea><p style="color:var(--muted);font-size:14px">Saved with your past replays on this device. Fees and slippage aren’t counted, so real results would be lower.</p>`;
+  rpEl('note').oninput = (e) => { const list = rpPast(), r = list.find((x) => x.id === RP.id); if (r) { r.note = e.target.value; try { localStorage.setItem('td_replays', JSON.stringify(list)); } catch {} } };
+  rpDraw();
+}
+function rpReset() { rpAuto(true); RP = null; rpEl('play').hidden = true; rpEl('setup').hidden = false; rpDrawPast(); }
+function rpDrawPast() {
+  const all = rpPast();
+  rpEl('past').innerHTML = all.length ? `<h2 style="font-size:18px;margin-top:20px">Past replays</h2><ul class="rp-list">${all.slice(0, 8).map((r) => `<li><span>${rpEsc(r.s)}${r.d ? ', ' + rpDay(r.d) : ''}${r.note ? `<br><small style="color:var(--muted);font-size:14px">${rpEsc(r.note)}</small>` : ''}</span><b class="${r.pnl >= 0 ? 'rp-up' : 'rp-down'}">${r.n ? rpSigned(r.pnl) : 'No trades'}</b></li>`).join('')}</ul>` : '';
+}
+function rpDraw() {
+  const cv = rpEl('chart'), w = cv.clientWidth, h = cv.clientHeight; if (!RP || !w) return;
+  const dpr = window.devicePixelRatio || 1, x = cv.getContext('2d'); cv.width = w * dpr; cv.height = h * dpr; x.scale(dpr, dpr);
+  const seen = RP.c.slice(0, RP.i + 1), padR = 58, padB = 22, n = Math.max(30, seen.length + 4), cw = (w - padR - 8) / n;
+  let lo = Math.min(...seen.map((k) => k[3])), hi = Math.max(...seen.map((k) => k[2])); if (RP.side) { lo = Math.min(lo, RP.entry); hi = Math.max(hi, RP.entry); }
+  const m = (hi - lo) * .08 || 1; lo -= m; hi += m;
+  const y = (v) => 8 + (hi - v) / (hi - lo) * (h - padB - 8), cx = (i) => 8 + (i + .5) * cw;
+  x.font = '13px system-ui,sans-serif'; x.textBaseline = 'middle';
+  for (let g = 0; g < 5; g++) { const v = lo + (hi - lo) * (g + .5) / 5; x.strokeStyle = 'rgba(122,139,168,.18)'; x.beginPath(); x.moveTo(8, y(v)); x.lineTo(w - padR, y(v)); x.stroke(); x.fillStyle = '#a9b7cf'; x.fillText(v.toFixed(2), w - padR + 6, y(v)); }
+  seen.forEach((k, i) => { const up = k[4] >= k[1]; x.strokeStyle = x.fillStyle = up ? '#4ade80' : '#fb5b52'; x.beginPath(); x.moveTo(cx(i), y(k[2])); x.lineTo(cx(i), y(k[3])); x.stroke(); const a = y(Math.max(k[1], k[4])), b = y(Math.min(k[1], k[4])), bw = Math.max(2, cw * .66); if (up) { x.fillStyle = '#111827'; x.fillRect(cx(i) - bw / 2, a, bw, Math.max(1.5, b - a)); x.strokeRect(cx(i) - bw / 2, a, bw, Math.max(1.5, b - a)); } else x.fillRect(cx(i) - bw / 2, a, bw, Math.max(1.5, b - a)); });
+  x.fillStyle = '#a9b7cf'; const every = Math.ceil(n / 4); seen.forEach((k, i) => { if (i % every === 0) x.fillText(rpClock(k[0]), Math.max(8, cx(i) - 6), h - 10); });
+  const at = (t) => cx(RP.c.findIndex((k) => k[0] === t));
+  const mark = (t, v, dir) => { x.fillStyle = '#fbbf24'; const px = at(t), py = y(v) + dir * 12; x.beginPath(); x.moveTo(px, py - dir * 8); x.lineTo(px - 6, py + dir * 3); x.lineTo(px + 6, py + dir * 3); x.fill(); };
+  RP.log.forEach((l) => { mark(l.from, l.entry, l.side); mark(l.to, l.exit, -l.side); });
+  if (RP.side) { mark(RP.at, RP.entry, RP.side); x.setLineDash([5, 5]); x.strokeStyle = '#fbbf24'; x.beginPath(); x.moveTo(8, y(RP.entry)); x.lineTo(w - padR, y(RP.entry)); x.stroke(); x.setLineDash([]); }
+  const total = RP.banked + (RP.side ? rpOpen() : 0);
+  rpEl('title').textContent = (RP.hidden ? 'Mystery stock' : RP.made ? 'Made-up stock' : `${RP.s}, ${rpDay(RP.d)}`) + ', ' + rpClock(RP.c[RP.i][0]) + ' New York time';
+  rpEl('price').textContent = rpUsd(RP.c[RP.i][4]); rpEl('pos').textContent = RP.side ? `${RP.side < 0 ? 'Short ' : ''}${RP.qty}` : 'Nothing';
+  rpEl('pnl').textContent = rpSigned(total); rpEl('pnl').className = total > 0 ? 'rp-up' : total < 0 ? 'rp-down' : '';
+  for (const id of ['next', 'auto', 'buy', 'sell']) rpEl(id).disabled = RP.over;
+  rpEl('buy').disabled = RP.over || RP.side > 0; rpEl('sell').disabled = RP.over || RP.side < 0; rpEl('flat').disabled = RP.over || !RP.side;
+}
+rpEl('day').value = rpWeekday(3); rpEl('day').max = rpWeekday(1); rpEl('day').min = rpIso(new Date(Date.now() - 57 * 864e5));
+rpDrawPast();
+window.addEventListener('resize', rpDraw);
 </script>
 <footer style="text-align:center;color:#777;font-size:12px;padding:20px 16px 28px;">Created by Nikki</footer>
 </body>
